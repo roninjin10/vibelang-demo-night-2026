@@ -1,0 +1,105 @@
+import { Flow } from "@smthrs/flow"
+import { Node } from "@smthrs/plan"
+import { CiJob } from "@smthrs/sandbox"
+import { Schema } from "effect"
+
+const promptCheck = CiJob.make("gardening-prompt", {
+  steps: [
+    {
+      name: "verify-prompt",
+      run: "test -s .smithers/prompts/gardening.md && head -n 5 .smithers/prompts/gardening.md",
+    },
+  ],
+})
+
+const readmeAndLinks = CiJob.make("readme-and-links", {
+  steps: [
+    {
+      name: "readme-markdown-hygiene",
+      run: "test -s README.md && ! grep -q '&amp;' README.md",
+    },
+    {
+      name: "verify-readme-urls",
+      run: [
+        "PYTHONDONTWRITEBYTECODE=1 python3 -B -c '",
+        "import re, sys, urllib.request, urllib.error;",
+        "text = open(\"README.md\", encoding=\"utf-8\").read();",
+        "urls = sorted(set(re.findall(r\"https://[^\\s)<>\\\"\\x27]+\", text)));",
+        "assert urls, \"No URLs found in README.md\";",
+        "class NoRedirect(urllib.request.HTTPRedirectHandler):",
+        "  def redirect_request(self, req, fp, code, msg, headers, newurl): return None;",
+        "opener = urllib.request.build_opener(NoRedirect);",
+        "bad = [];",
+        "for u in urls:",
+        "  req = urllib.request.Request(u, method=\"HEAD\", headers={\"User-Agent\": \"smithers-gardening/1.0\"});",
+        "  try:",
+        "    resp = opener.open(req, timeout=20);",
+        "    code = resp.status;",
+        "  except urllib.error.HTTPError as e:",
+        "    code = e.code;",
+        "  except Exception as e:",
+        "    code = str(e);",
+        "  print(f\"{code} {u}\");",
+        "  if code not in (200, 301, 302, 307, 308):",
+        "    bad.append((u, code));",
+        "sys.exit(1 if bad else 0)'",
+      ].join("\n"),
+      timeoutSeconds: 120,
+    },
+  ],
+})
+
+const releaseAssets = CiJob.make("release-asset-integrity", {
+  steps: [
+    {
+      name: "verify-sha256-checksums",
+      run: [
+        "PYTHONDONTWRITEBYTECODE=1 python3 -B -c '",
+        "import hashlib, re, sys, urllib.request;",
+        "text = open(\"README.md\", encoding=\"utf-8\").read();",
+        "pairs = re.findall(r\"^([0-9a-f]{64})\\s+(vibelang-demo-night-[^\\s]+)$\", text, re.M);",
+        "assert len(pairs) == 4, f\"Expected 4 checksums in README.md, found {len(pairs)}\";",
+        "base = \"https://github.com/roninjin10/vibelang-demo-night-2026/releases/download/demo-night-2026-12-01/\";",
+        "bad = [];",
+        "for expected, name in pairs:",
+        "  h = hashlib.sha256();",
+        "  req = urllib.request.Request(base + name, headers={\"User-Agent\": \"smithers-gardening/1.0\"});",
+        "  with urllib.request.urlopen(req, timeout=60) as r:",
+        "    while True:",
+        "      chunk = r.read(65536);",
+        "      if not chunk: break;",
+        "      h.update(chunk);",
+        "  actual = h.hexdigest();",
+        "  ok = actual == expected;",
+        "  print(f\"{\"OK\" if ok else \"MISMATCH\"} {name} {actual}\");",
+        "  if not ok: bad.append((name, expected, actual));",
+        "sys.exit(1 if bad else 0)'",
+      ].join("\n"),
+      timeoutSeconds: 300,
+    },
+  ],
+})
+
+export default Flow.make("gardening", {
+  description: "Daily vibelang-demo-night-2026 gardening: verifies README links, Markdown cleanliness, and SHA-256 integrity of all 4 release assets.",
+  capabilities: ["sandbox:job"],
+  modelInvocable: true,
+  payload: {
+    run: Schema.String,
+    repo: Schema.String,
+    sha: Schema.String,
+    ref: Schema.String,
+    event: Schema.String,
+  },
+  success: Schema.Struct({
+    promptCheck: CiJob.Result,
+    readmeAndLinks: CiJob.Result,
+    releaseAssets: CiJob.Result,
+  }),
+  body: (run) =>
+    Node.all({
+      promptCheck: promptCheck.call(run),
+      readmeAndLinks: readmeAndLinks.call(run),
+      releaseAssets: releaseAssets.call(run),
+    }),
+})

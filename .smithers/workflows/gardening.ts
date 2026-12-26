@@ -71,7 +71,7 @@ const releaseAssets = CiJob.make("release-asset-integrity", {
         "      h.update(chunk);",
         "  actual = h.hexdigest();",
         "  ok = actual == expected;",
-        "  print(f\"{\"OK\" if ok else \"MISMATCH\"} {name} {actual}\");",
+        "  print(\"OK\" if ok else \"MISMATCH\", name, actual);",
         "  if not ok: bad.append((name, expected, actual));",
         "sys.exit(1 if bad else 0)'",
       ].join("\n"),

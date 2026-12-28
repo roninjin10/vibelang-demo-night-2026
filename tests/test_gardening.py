@@ -1,59 +1,41 @@
-"""Check the embedded Python without running any jobs or contacting GitHub."""
+"""Exercise both gardening commands offline, including optimized Python."""
 
-import json
-import shlex
+import hashlib
+import io
+import sys
+import threading
 import unittest
+import urllib.error
+from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import gardening
 
-def embedded_python(step):
-    source = (
-        Path(__file__).resolve().parents[1] / ".smithers/workflows/gardening.ts"
-    )
-    workflow = source.read_text(encoding="utf-8")
-    block = workflow.split(f'name: "{step}"', 1)[1].split("run: [", 1)[1]
-    lines = block.split('].join("\\n")', 1)[0].strip().splitlines()
-    command = "\n".join(json.loads(line.strip().rstrip(",")) for line in lines)
-    args = shlex.split(command)
-    if args[-4:-1] != ["python3", "-B", "-c"]:
-        raise ValueError(f"Unexpected command in step {step}")
-    return args[-1]
+README = (ROOT / "README.md").read_text(encoding="utf-8")
+NAMES = [
+    "vibelang-demo-night-deck.pdf",
+    "vibelang-demo-night-deck.pptx",
+    "vibelang-demo-night-silent.mp4",
+    "vibelang-demo-night-with-sound.mp4",
+]
 
 
 class GardeningTest(unittest.TestCase):
-    def test_embedded_python_syntax(self):
-        for step in ("verify-readme-urls", "verify-sha256-checksums"):
-            with self.subTest(step=step):
-                compile(embedded_python(step), step, "exec")
-
     def test_readme_urls(self):
-        step = "verify-readme-urls"
-        definitions, _ = embedded_python(step).split("\ntext = open(", 1)
-        readme = Path(__file__).resolve().parents[1] / "README.md"
-        for optimize in (0, 1):
-            namespace = {}
-            exec(compile(definitions, step, "exec", optimize=optimize), namespace)
-            with self.subTest(optimize=optimize, case="empty"):
-                with self.assertRaisesRegex(SystemExit, "No URLs found"):
-                    namespace["readme_urls"]("# No links here")
-            with self.subTest(optimize=optimize, case="documented links"):
-                urls = namespace["readme_urls"](readme.read_text(encoding="utf-8"))
-                self.assertIn("https://vibelang.sh", urls)
-                self.assertEqual(urls, sorted(set(urls)))
-            with self.subTest(optimize=optimize, case="HTTP status policy"):
-                accepted = namespace["accepted_status"]
-                self.assertEqual([c for c in range(100, 600) if accepted(c)], [200, 302])
-                self.assertFalse(accepted("timed out"))
+        with self.assertRaisesRegex(SystemExit, "No URLs found"):
+            gardening.readme_urls("# No links here")
+        urls = gardening.readme_urls(README)
+        self.assertIn("https://vibelang.sh", urls)
+        self.assertEqual(urls, sorted(set(urls)))
+        self.assertEqual(
+            [c for c in range(100, 600) if gardening.accepted_status(c)], [200, 302]
+        )
+        self.assertFalse(gardening.accepted_status("timed out"))
 
     def test_release_checksum_names(self):
-        step = "verify-sha256-checksums"
-        definitions, _ = embedded_python(step).split("\ntext = open(", 1)
-        names = [
-            "vibelang-demo-night-deck.pdf",
-            "vibelang-demo-night-deck.pptx",
-            "vibelang-demo-night-silent.mp4",
-            "vibelang-demo-night-with-sound.mp4",
-        ]
         digest = "a" * 64
 
         def checksum_text(assets):
@@ -61,28 +43,132 @@ class GardeningTest(unittest.TestCase):
 
         invalid = {
             "empty": [],
-            "missing": names[:-1],
-            "duplicate replacement": names[:-1] + names[:1],
-            "extra duplicate": names + names[:1],
-            "unknown replacement": names[:-1] + ["vibelang-demo-night-other.mp4"],
-            "extra arbitrary name": names + ["other.zip"],
+            "missing": NAMES[:-1],
+            "duplicate replacement": NAMES[:-1] + NAMES[:1],
+            "extra duplicate": NAMES + NAMES[:1],
+            "unknown replacement": NAMES[:-1] + ["vibelang-demo-night-other.mp4"],
+            "extra arbitrary name": NAMES + ["other.zip"],
         }
-        for optimize in (0, 1):
-            namespace = {}
-            exec(compile(definitions, step, "exec", optimize=optimize), namespace)
-            parse = namespace["parse_checksums"]
-            readme = Path(__file__).resolve().parents[1] / "README.md"
-            self.assertCountEqual(
-                [name for _, name in parse(readme.read_text(encoding="utf-8"))], names
-            )
-            with self.subTest(optimize=optimize, case="valid reordered"):
-                self.assertEqual(
-                    parse(checksum_text(reversed(names))),
-                    [(digest, name) for name in reversed(names)],
-                )
-            for case, assets in invalid.items():
-                with self.subTest(optimize=optimize, case=case):
-                    with self.assertRaisesRegex(
-                        SystemExit, "Expected exactly one checksum"
-                    ):
-                        parse(checksum_text(assets))
+        self.assertCountEqual(
+            [name for _, name in gardening.parse_checksums(README)], NAMES
+        )
+        self.assertEqual(
+            gardening.parse_checksums(checksum_text(reversed(NAMES))),
+            [(digest, name) for name in reversed(NAMES)],
+        )
+        for case, assets in invalid.items():
+            with self.subTest(case=case):
+                with self.assertRaisesRegex(SystemExit, "Expected exactly one checksum"):
+                    gardening.parse_checksums(checksum_text(assets))
+
+    def test_release_table_before_download(self):
+        rows = [line for line in README.splitlines() if line.startswith("| `")]
+        original = "\n".join(rows)
+        reordered = README.replace(original, "\n".join(reversed(rows)))
+        self.assertEqual(
+            gardening.parse_release_table(reordered),
+            {name: gardening.BASE + name for name in NAMES},
+        )
+        silent, narrated = [gardening.BASE + name for name in NAMES[2:]]
+        swapped = README.replace(silent, "TEMP").replace(narrated, silent).replace("TEMP", narrated)
+        for case, text in {
+            "swapped": swapped,
+            "missing": README.replace(rows[0], ""),
+            "duplicate": README.replace(rows[0], rows[0] + "\n" + rows[0]),
+            "wrong tag": README.replace(silent, silent.replace("12-01", "12-02")),
+        }.items():
+            with self.subTest(case=case):
+                download = Mock()
+                with self.assertRaisesRegex(SystemExit, "release"):
+                    gardening.verify_assets(text, download)
+                download.assert_not_called()
+
+    def test_assets_command(self):
+        fixture = README
+        for digest, name in gardening.parse_checksums(README):
+            fixture = fixture.replace(digest, hashlib.sha256(name.encode()).hexdigest())
+        for bad in (False, True):
+            responses = {}
+
+            def response(request, timeout):
+                name = request.full_url.removeprefix(gardening.BASE)
+                payload = b"bad" if bad and name == NAMES[0] else name.encode()
+                responses[name] = io.BytesIO(payload)
+                return responses[name]
+
+            output = io.StringIO()
+            with patch.object(Path, "read_text", return_value=fixture), \
+                    patch("urllib.request.urlopen", response), redirect_stdout(output):
+                self.assertEqual(gardening.main(["assets"]), int(bad))
+            self.assertCountEqual(responses, NAMES)
+            self.assertTrue(all(r.closed for r in responses.values()))
+            self.assertEqual(output.getvalue().count("MISMATCH"), int(bad))
+
+    def test_links_command(self):
+        urls = gardening.readme_urls(README)
+        for status in (200, 302, 301, 404):
+            responses = {}
+
+            def response(request, timeout):
+                body = io.BytesIO()
+                responses[request.full_url] = body
+                if status != 200:
+                    raise urllib.error.HTTPError(request.full_url, status, "", {}, body)
+                body.status = status
+                return body
+
+            opener = Mock()
+            opener.open.side_effect = response
+            with patch("urllib.request.build_opener", return_value=opener) as build, \
+                    patch.object(Path, "read_text", return_value=README), \
+                    redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(gardening.main(["links"]), int(status not in (200, 302)))
+            build.assert_called_once_with(gardening.NoRedirect)
+            self.assertEqual(output.getvalue().splitlines(), [f"{status} {u}" for u in urls])
+            self.assertTrue(all(c.args[0].get_method() == "HEAD" for c in opener.open.call_args_list))
+            self.assertTrue(all(r.closed for r in responses.values()))
+
+    def test_delayed_success_in_three_waves(self):
+        elapsed = 0
+
+        def advance():
+            nonlocal elapsed
+            elapsed += 15
+
+        wave = threading.Barrier(3, action=advance, timeout=2)
+
+        def response(request, timeout):
+            wave.wait()
+            result = io.BytesIO()
+            result.status = 200
+            return result
+
+        opener = Mock()
+        opener.open.side_effect = response
+        urls = [f"https://example.org/{i}" for i in range(9)]
+        with redirect_stdout(io.StringIO()):
+            status = gardening.verify_links("\n".join(urls), opener, lambda: elapsed)
+        self.assertEqual(status, 0)
+        self.assertEqual(elapsed, 45)
+
+    def test_shared_deadline_limits_requests_and_reports_unfinished_urls(self):
+        elapsed = 0
+        timeouts = []
+
+        def response(request, timeout):
+            nonlocal elapsed
+            timeouts.append(timeout)
+            elapsed += 16
+            result = io.BytesIO()
+            result.status = 200
+            return result
+
+        opener = Mock()
+        opener.open.side_effect = response
+        urls = [f"https://example.org/{i}" for i in range(9)]
+        with patch.object(gardening, "WORKERS", 1), redirect_stdout(io.StringIO()) as output:
+            status = gardening.verify_links("\n".join(urls), opener, lambda: elapsed)
+        self.assertEqual(status, 1)
+        self.assertEqual(timeouts, [20] * 6 + [4])
+        self.assertEqual(output.getvalue().splitlines(),
+                         [f"200 {u}" for u in urls[:6]] + [f"TIMEOUT {u}" for u in urls[6:]])

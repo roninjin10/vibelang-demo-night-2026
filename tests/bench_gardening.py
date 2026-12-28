@@ -4,17 +4,18 @@ import hashlib
 import io
 import json
 import statistics
+import sys
 import time
 import tracemalloc
 from contextlib import redirect_stdout
-from unittest.mock import patch
+from pathlib import Path
 
-from test_gardening import embedded_python
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import gardening
 
 
 def main():
-    step = "verify-sha256-checksums"
-    code = compile(embedded_python(step), step, "exec")
     # Approximate the four release sizes with different deterministic payloads.
     assets = {
         "vibelang-demo-night-deck.pdf": b"A" * 3_210_000,
@@ -23,40 +24,37 @@ def main():
         "vibelang-demo-night-with-sound.mp4": b"D" * 7_340_000,
     }
     digests = {name: hashlib.sha256(data).hexdigest() for name, data in assets.items()}
-    manifest = "\n".join(f"{digest}  {name}" for name, digest in digests.items())
-    expected = [f"OK {name} {digest}" for name, digest in digests.items()]
+    manifest = (ROOT / "README.md").read_text(encoding="utf-8")
+    expected = []
+    for digest, name in gardening.parse_checksums(manifest):
+        manifest = manifest.replace(digest, digests[name])
+        expected.append(f"OK {name} {digests[name]}")
 
     def response(request, timeout):
         return io.BytesIO(assets[request.full_url.rsplit("/", 1)[-1]])
 
     def run(text, status, lines):
         output = io.StringIO()
-        namespace = {"open": lambda path, encoding: io.StringIO(text)}
         with redirect_stdout(output):
             start = time.perf_counter_ns()
-            try:
-                exec(code, namespace)
-            except SystemExit as exit_status:
-                elapsed = time.perf_counter_ns() - start
-                if exit_status.code != status:
-                    raise RuntimeError(f"Unexpected exit {exit_status.code}")
-            else:
-                raise RuntimeError("Missing workflow exit status")
+            result = gardening.verify_assets(text, response)
+            elapsed = time.perf_counter_ns() - start
+        if result != status:
+            raise RuntimeError(f"Unexpected exit {result}")
         if output.getvalue().splitlines() != lines:
             raise RuntimeError("Unexpected checksum report")
         return elapsed
 
-    with patch("urllib.request.urlopen", response):
-        # Require a wrong digest to fail before accepting any timing samples.
-        bad = "0" * 64 + manifest[64:]
-        run(bad, 1, [expected[0].replace("OK", "MISMATCH"), *expected[1:]])
-        for _ in range(2):
-            run(manifest, 0, expected)
-        samples = [run(manifest, 0, expected) for _ in range(9)]
-        tracemalloc.start()
+    # Require a wrong digest to fail before accepting any timing samples.
+    bad = manifest.replace(expected[0].split()[-1], "0" * 64)
+    run(bad, 1, [expected[0].replace("OK", "MISMATCH"), *expected[1:]])
+    for _ in range(2):
         run(manifest, 0, expected)
-        _, peak = tracemalloc.get_traced_memory()
-        tracemalloc.stop()
+    samples = [run(manifest, 0, expected) for _ in range(9)]
+    tracemalloc.start()
+    run(manifest, 0, expected)
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
     print(json.dumps({
         "bytes": sum(map(len, assets.values())),
         "median_ns": statistics.median(samples),

@@ -26,6 +26,25 @@ class GardeningTest(unittest.TestCase):
             with self.subTest(step=step):
                 compile(embedded_python(step), step, "exec")
 
+    def test_readme_urls(self):
+        step = "verify-readme-urls"
+        definitions, _ = embedded_python(step).split("\ntext = open(", 1)
+        readme = Path(__file__).resolve().parents[1] / "README.md"
+        for optimize in (0, 1):
+            namespace = {}
+            exec(compile(definitions, step, "exec", optimize=optimize), namespace)
+            with self.subTest(optimize=optimize, case="empty"):
+                with self.assertRaisesRegex(SystemExit, "No URLs found"):
+                    namespace["readme_urls"]("# No links here")
+            with self.subTest(optimize=optimize, case="documented links"):
+                urls = namespace["readme_urls"](readme.read_text(encoding="utf-8"))
+                self.assertIn("https://vibelang.sh", urls)
+                self.assertEqual(urls, sorted(set(urls)))
+            with self.subTest(optimize=optimize, case="HTTP status policy"):
+                accepted = namespace["accepted_status"]
+                self.assertEqual([c for c in range(100, 600) if accepted(c)], [200, 302])
+                self.assertFalse(accepted("timed out"))
+
     def test_release_checksum_names(self):
         step = "verify-sha256-checksums"
         definitions, _ = embedded_python(step).split("\ntext = open(", 1)

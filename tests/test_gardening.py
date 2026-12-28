@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import re
 import sys
 import threading
 import unittest
@@ -75,6 +76,7 @@ class GardeningTest(unittest.TestCase):
             "swapped": swapped,
             "missing": README.replace(rows[0], ""),
             "duplicate": README.replace(rows[0], rows[0] + "\n" + rows[0]),
+            "invalid size": README.replace("3.06 MiB", "306 KB"),
             "wrong tag": README.replace(silent, silent.replace("12-01", "12-02")),
         }.items():
             with self.subTest(case=case):
@@ -84,7 +86,7 @@ class GardeningTest(unittest.TestCase):
                 download.assert_not_called()
 
     def test_assets_command(self):
-        fixture = README
+        fixture = re.sub(r"[0-9]+\.[0-9]{2} MiB", "0.00 MiB", README)
         for digest, name in gardening.parse_checksums(README):
             fixture = fixture.replace(digest, hashlib.sha256(name.encode()).hexdigest())
         for bad in (False, True):
@@ -103,6 +105,18 @@ class GardeningTest(unittest.TestCase):
             self.assertCountEqual(responses, NAMES)
             self.assertTrue(all(r.closed for r in responses.values()))
             self.assertEqual(output.getvalue().count("MISMATCH"), int(bad))
+
+    def test_correct_digests_do_not_hide_wrong_sizes(self):
+        fixture = re.sub(r"[0-9]+\.[0-9]{2} MiB", "0.00 MiB", README)
+        for digest, name in gardening.parse_checksums(README):
+            fixture = fixture.replace(digest, hashlib.sha256(b"").hexdigest())
+        fixture = fixture.replace("0.00 MiB", "1.00 MiB", 1)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            result = gardening.verify_assets(fixture, lambda *a, **kw: io.BytesIO())
+        self.assertEqual(result, 1)
+        self.assertIn("listed 1.00 MiB, downloaded 0.00 MiB", output.getvalue())
+        self.assertEqual(output.getvalue().count("MISMATCH"), 1)
 
     def test_links_command(self):
         urls = gardening.readme_urls(README)

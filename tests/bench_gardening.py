@@ -16,12 +16,12 @@ import gardening
 
 
 def main():
-    # Approximate the four release sizes with different deterministic payloads.
+    # Match the four release sizes with different deterministic payloads.
     assets = {
-        "vibelang-demo-night-deck.pdf": b"A" * 3_210_000,
-        "vibelang-demo-night-deck.pptx": b"B" * 2_460_000,
-        "vibelang-demo-night-silent.mp4": b"C" * 3_050_000,
-        "vibelang-demo-night-with-sound.mp4": b"D" * 7_340_000,
+        "vibelang-demo-night-deck.pdf": b"A" * 3_212_332,
+        "vibelang-demo-night-deck.pptx": b"B" * 2_473_919,
+        "vibelang-demo-night-silent.mp4": b"C" * 3_052_968,
+        "vibelang-demo-night-with-sound.mp4": b"D" * 7_345_352,
     }
     digests = {name: hashlib.sha256(data).hexdigest() for name, data in assets.items()}
     manifest = (ROOT / "README.md").read_text(encoding="utf-8")

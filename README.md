@@ -9,8 +9,8 @@ Large presentation binaries are hosted on the [GitHub Release (`demo-night-2026-
 | Asset | Description | Size | Download |
 | --- | --- | --- | --- |
 | `vibelang-demo-night-deck.pdf` | Slide deck (PDF) | 3.06 MiB | [Download PDF](https://github.com/roninjin10/vibelang-demo-night-2026/releases/download/demo-night-2026-12-01/vibelang-demo-night-deck.pdf) |
-| `vibelang-demo-night-deck.pptx` | Slide deck (editable PowerPoint) | 2.35 MiB | [Download PPTX](https://github.com/roninjin10/vibelang-demo-night-2026/releases/download/demo-night-2026-12-01/vibelang-demo-night-deck.pptx) |
-| `vibelang-demo-night-with-sound.mp4` | 3:07 backup demo video (with audio) | 7.00 MiB | [Download MP4 (with sound)](https://github.com/roninjin10/vibelang-demo-night-2026/releases/download/demo-night-2026-12-01/vibelang-demo-night-with-sound.mp4) |
+| `vibelang-demo-night-deck.pptx` | Slide deck (editable PowerPoint) | 2.36 MiB | [Download PPTX](https://github.com/roninjin10/vibelang-demo-night-2026/releases/download/demo-night-2026-12-01/vibelang-demo-night-deck.pptx) |
+| `vibelang-demo-night-with-sound.mp4` | 3:07 backup demo video (with audio) | 7.01 MiB | [Download MP4 (with sound)](https://github.com/roninjin10/vibelang-demo-night-2026/releases/download/demo-night-2026-12-01/vibelang-demo-night-with-sound.mp4) |
 | `vibelang-demo-night-silent.mp4` | 3:07 backup demo video (silent, for live voiceover) | 2.91 MiB | [Download MP4 (silent)](https://github.com/roninjin10/vibelang-demo-night-2026/releases/download/demo-night-2026-12-01/vibelang-demo-night-silent.mp4) |
 
 ## Downloading Locally

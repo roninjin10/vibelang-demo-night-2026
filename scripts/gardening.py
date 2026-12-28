@@ -30,7 +30,7 @@ def parse_checksums(text):
     return pairs
 
 
-def parse_release_table(text):
+def parse_release_rows(text):
     section = re.search(r"^## Release Assets[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     if not section:
         raise SystemExit("Missing Release Assets section in README.md")
@@ -49,23 +49,35 @@ def parse_release_table(text):
         name = asset[1]
         if not link or link[1] != BASE + name:
             raise SystemExit(f"Incorrect release link for {name}")
-        links[name] = link[1]
+        if not re.fullmatch(r"[0-9]+\.[0-9]{2} MiB", cells[2]):
+            raise SystemExit(f"Incorrect release size for {name}")
+        links[name] = (link[1], cells[2])
     if links.keys() != ASSETS:
         raise SystemExit("Expected exactly one row per release asset in README.md")
     return links
 
 
+def parse_release_table(text):
+    return {name: url for name, (url, _) in parse_release_rows(text).items()}
+
+
 def verify_assets(text, open_url):
-    links = parse_release_table(text)
+    rows = parse_release_rows(text)
     failed = False
     for expected, name in parse_checksums(text):
         digest = hashlib.sha256()
-        request = urllib.request.Request(links[name], headers=HEADERS)
+        url, expected_size = rows[name]
+        size = 0
+        request = urllib.request.Request(url, headers=HEADERS)
         with open_url(request, timeout=60) as response:
             for chunk in iter(lambda: response.read(65536), b""):
+                size += len(chunk)
                 digest.update(chunk)
         actual = digest.hexdigest()
-        ok = actual == expected
+        actual_size = f"{size / 2**20:.2f} MiB"
+        if actual_size != expected_size:
+            print(f"SIZE {name}: listed {expected_size}, downloaded {actual_size}")
+        ok = actual == expected and actual_size == expected_size
         print("OK" if ok else "MISMATCH", name, actual)
         if not ok:
             failed = True

@@ -45,3 +45,19 @@ a9e5230f06cc74df501105288db71c113b225c3d3a4e5fc2004ea515cf9f9c07  vibelang-demo-
 - **VibeLang Documentation:** [vibelang.sh](https://vibelang.sh)
 - **VibeLang Repository:** [smithersai/vibelang](https://github.com/smithersai/vibelang)
 - **Live DSL Example:** [roninjin10/fucorytweetlang](https://github.com/roninjin10/fucorytweetlang)
+
+## Offline integrity benchmark
+
+From the repository root with Python 3.9 or newer, run
+
+```sh
+python3 -B -m unittest discover -s tests
+python3 -B tests/bench_gardening.py
+```
+
+The benchmark executes the release integrity step with an in-memory manifest
+and four synthetic responses sized like the release assets. It checks a
+mismatched digest and every successful report. The JSON shows nine timings in
+nanoseconds after two warmups, their median and peak Python allocations from
+a separate pass. Fixture setup, compilation and network time are excluded.
+The release assets are neither downloaded nor verified by this command.
